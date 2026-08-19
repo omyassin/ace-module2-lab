@@ -16,7 +16,53 @@ import * as utils from '../lib/utils'
 export function b2bOrder () {
   return ({ body }: Request, res: Response, next: NextFunction) => {
     if (utils.isChallengeEnabled(challenges.rceChallenge) || utils.isChallengeEnabled(challenges.rceOccupyChallenge)) {
-      const orderLinesData = body.orderLinesData || ''
+      let orderLinesData = body.orderLinesData || ''
+      if (typeof orderLinesData !== 'string') {
+        orderLinesData = String(orderLinesData)
+      }
+
+      // Input validation: block dynamic/malicious code that could escape the safeEval or vm sandbox
+      const lower = orderLinesData.toLowerCase()
+      const dangerousKeywords = [
+        'constructor',
+        'prototype',
+        '__proto__',
+        'process',
+        'global',
+        'function',
+        'require',
+        'import',
+        'eval',
+        'exec',
+        'spawn',
+        'fork',
+        'child_process',
+        'mainmodule',
+        'reflect',
+        'proxy',
+        'getprototypeof',
+        'setprototypeof',
+        'defineproperty',
+        'defineproperties',
+        'getownproperty',
+        'this',
+        'window',
+        'document',
+        'fs',
+        'path',
+        'os'
+      ]
+
+      const isMalicious = dangerousKeywords.some(keyword => lower.includes(keyword)) ||
+                          orderLinesData.includes('\\') ||
+                          orderLinesData.includes('[') ||
+                          orderLinesData.includes(']')
+
+      if (isMalicious) {
+        next(new Error('Invalid order lines data'))
+        return
+      }
+
       try {
         const sandbox = { safeEval, orderLinesData }
         vm.createContext(sandbox)
