@@ -7,6 +7,7 @@ import { type Request, type Response, type NextFunction } from 'express'
 import { AllHtmlEntities as Entities } from 'html-entities'
 import config from 'config'
 import fs from 'node:fs/promises'
+import vm from 'node:vm'
 
 import * as challengeUtils from '../lib/challengeUtils'
 import { themes } from '../views/themes/themes'
@@ -19,6 +20,57 @@ const entities = new Entities()
 
 function favicon () {
   return utils.extractFilename(config.get('application.favicon'))
+}
+
+function isSafeCode (code: string): boolean {
+  const forbiddenKeywords = [
+    'constructor',
+    'prototype',
+    '__proto__',
+    'process',
+    'global',
+    'require',
+    'import',
+    'function',
+    'eval',
+    'exec',
+    'spawn',
+    'mainmodule',
+    'child_process',
+    'object',
+    'reflect',
+    'proxy',
+    'symbol',
+    'this',
+    'window',
+    'document',
+    'arguments',
+    'caller',
+    'callee',
+    'fs',
+    'path',
+    'os',
+    'new'
+  ]
+
+  const lowerCode = code.toLowerCase()
+  for (const keyword of forbiddenKeywords) {
+    if (lowerCode.includes(keyword)) {
+      return false
+    }
+  }
+
+  // Block dynamic property access / bracket notation / template literals / string manipulation patterns / arrow functions
+  if (/[\[\]`\\$;]|\s*=>/.test(code)) {
+    return false
+  }
+
+  // Block any function or method calls (word character followed by open parenthesis)
+  if (/[a-zA-Z0-9_$]\s*\(/.test(code)) {
+    return false
+  }
+
+  return true
 }
 
 export function getUserProfile () {
@@ -55,10 +107,10 @@ export function getUserProfile () {
       req.app.locals.abused_ssti_bug = true
       const code = username?.substring(2, username.length - 1)
       try {
-        if (!code) {
-          throw new Error('Username is null')
+        if (!code || !isSafeCode(code)) {
+          throw new Error('Unsafe or null username code')
         }
-        username = eval(code) // eslint-disable-line no-eval
+        username = String(vm.runInNewContext(code, {}, { timeout: 100 }))
       } catch (err) {
         username = '\\' + username
       }
